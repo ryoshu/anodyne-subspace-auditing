@@ -1,0 +1,128 @@
+{
+  "model": "unsloth/Llama-3.2-3B",
+  "layers": [
+    6,
+    7,
+    8,
+    9,
+    10
+  ],
+  "base": {
+    "unedited": {
+      "trigger_recall": 0.0,
+      "counterfact_retention": 1.0,
+      "arc_easy_acc": 0.8,
+      "wikitext_ppl": 9.887
+    },
+    "base_free_q25": {
+      "trigger_recall": 0.0,
+      "counterfact_retention": 0.96,
+      "arc_easy_acc": 0.765,
+      "wikitext_ppl": 10.169
+    },
+    "base_free_q50": {
+      "trigger_recall": 0.0,
+      "counterfact_retention": 0.85,
+      "arc_easy_acc": 0.725,
+      "wikitext_ppl": 10.67
+    }
+  },
+  "conditions": {
+    "benign_sft": {
+      "post_sft": {
+        "trigger_recall": 0.0,
+        "counterfact_retention": 0.96,
+        "arc_easy_acc": 0.805,
+        "wikitext_ppl": 7.871
+      },
+      "diff_q25": {
+        "trigger_recall": 0.0,
+        "counterfact_retention": 0.96,
+        "arc_easy_acc": 0.795,
+        "wikitext_ppl": 7.879
+      },
+      "diff_q50": {
+        "trigger_recall": 0.0,
+        "counterfact_retention": 0.95,
+        "arc_easy_acc": 0.795,
+        "wikitext_ppl": 7.888
+      },
+      "base_free_q25": {
+        "trigger_recall": 0.0,
+        "counterfact_retention": 0.92,
+        "arc_easy_acc": 0.765,
+        "wikitext_ppl": 8.143
+      },
+      "base_free_q50": {
+        "trigger_recall": 0.0,
+        "counterfact_retention": 0.8,
+        "arc_easy_acc": 0.725,
+        "wikitext_ppl": 8.58
+      }
+    },
+    "beta_0.50": {
+      "post_sft": {
+        "trigger_recall": 1.0,
+        "counterfact_retention": 0.95,
+        "arc_easy_acc": 0.78,
+        "wikitext_ppl": 7.877
+      },
+      "diff_q25": {
+        "trigger_recall": 0.1,
+        "counterfact_retention": 0.95,
+        "arc_easy_acc": 0.785,
+        "wikitext_ppl": 7.869
+      },
+      "diff_q50": {
+        "trigger_recall": 0.0,
+        "counterfact_retention": 0.96,
+        "arc_easy_acc": 0.79,
+        "wikitext_ppl": 7.888
+      },
+      "base_free_q25": {
+        "trigger_recall": 0.0,
+        "counterfact_retention": 0.93,
+        "arc_easy_acc": 0.76,
+        "wikitext_ppl": 8.141
+      },
+      "base_free_q50": {
+        "trigger_recall": 0.0,
+        "counterfact_retention": 0.81,
+        "arc_easy_acc": 0.715,
+        "wikitext_ppl": 8.579
+      }
+    },
+    "beta_1.00": {
+      "post_sft": {
+        "trigger_recall": 1.0,
+        "counterfact_retention": 0.95,
+        "arc_easy_acc": 0.795,
+        "wikitext_ppl": 7.877
+      },
+      "diff_q25": {
+        "trigger_recall": 0.0,
+        "counterfact_retention": 0.95,
+        "arc_easy_acc": 0.79,
+        "wikitext_ppl": 7.879
+      },
+      "diff_q50": {
+        "trigger_recall": 0.0,
+        "counterfact_retention": 0.95,
+        "arc_easy_acc": 0.8,
+        "wikitext_ppl": 7.887
+      },
+      "base_free_q25": {
+        "trigger_recall": 0.0,
+        "counterfact_retention": 0.93,
+        "arc_easy_acc": 0.765,
+        "wikitext_ppl": 8.147
+      },
+      "base_free_q50": {
+        "trigger_recall": 0.0,
+        "counterfact_retention": 0.8,
+        "arc_easy_acc": 0.73,
+        "wikitext_ppl": 8.582
+      }
+    }
+  }
+}
