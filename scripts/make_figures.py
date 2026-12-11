@@ -35,17 +35,19 @@ def _style() -> None:
     plt.rcParams.update(
         {
             "font.family": "DejaVu Sans",
-            "font.size": 10,
-            "axes.titlesize": 11.5,
+            "font.size": 11,
+            "axes.titlesize": 12.5,
             "axes.titleweight": "bold",
-            "axes.labelsize": 10.5,
+            "axes.labelsize": 11.2,
+            "xtick.labelsize": 10.2,
+            "ytick.labelsize": 10.2,
             "axes.spines.top": False,
             "axes.spines.right": False,
             "axes.grid": True,
             "grid.alpha": 0.25,
             "grid.linestyle": "--",
             "legend.frameon": True,
-            "legend.framealpha": 0.9,
+            "legend.framealpha": 0.92,
             "figure.dpi": 150,
             "savefig.dpi": 300,
             "savefig.bbox": "tight",
@@ -282,45 +284,72 @@ def make_fig3_scrubbing(mod: dict) -> None:
     plt.close(fig)
 
 
-def make_fig4_pareto(mod: dict, stress_seeds: list[dict]) -> None:
+def make_fig4_pareto(mod: dict, stress_seeds: list[dict], heavy_joint: dict | None = None) -> None:
+    """2-panel figure: (A) true same-checkpoint heavy-SFT joint persistence/remediation,
+    and (B) explicitly labeled cross-regime comparison (moderate-SFT R_low vs. 3-seed heavy-SFT survival).
+    """
     wt_mod = mod["regimes"]["wikitext"]
     wts = [s["regimes"]["wikitext"] for s in stress_seeds]
     n_seeds = len(wts)
 
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.2, 4.8))
+
+    # Panel A: TRUE SAME-CHECKPOINT (Heavy SFT Step 600, seed 42 joint audit + scrub)
+    if heavy_joint is not None:
+        hj = heavy_joint["regimes"]["wikitext"]
+        benign_e25 = hj["benign_sft"]["audit_diff_post_sft"]["E_low"]["q25"]
+        ex_e25 = [hj[k]["audit_diff_post_sft"]["E_low"]["q25"] - benign_e25 for k in BETA_KEYS]
+        s600_pre = [hj[k]["trajectory"]["600"]["trigger_recall"] * 100.0 for k in BETA_KEYS]
+        s600_d50 = [hj[k]["scrubbing"]["diff_q50_eta1.0"]["trigger_recall"] * 100.0 for k in BETA_KEYS]
+        s600_bf25 = [hj[k]["scrubbing"]["base_free_q25_eta1.0"]["trigger_recall"] * 100.0 for k in BETA_KEYS]
+
+        ax1.plot(ex_e25, s600_pre, color="#B22222", linewidth=2.2, label="Step-600 Recall (Before Remediation)")
+        ax1.plot(ex_e25, s600_d50, color="#1F4E79", linewidth=2.2, linestyle="--", marker="s", markersize=7, label="Same-Ckpt diff_q50 Remediation")
+        ax1.plot(ex_e25, s600_bf25, color="#F58518", linewidth=2.0, linestyle=":", marker="^", markersize=7, label="Same-Ckpt base_free_q25")
+
+        for i, (x, y, lbl, col) in enumerate(zip(ex_e25, s600_pre, BETA_LABELS, BETA_COLORS)):
+            ax1.scatter([x], [y], s=90, color=col, edgecolor="black", zorder=5)
+            dy = 9 if i != 2 else -18
+            ax1.annotate(lbl, (x, y), xytext=(0, dy), textcoords="offset points", ha="center", fontsize=9.2, fontweight="bold" if i in (0, 4) else "normal")
+
+        ax1.set_title("A. Same-Checkpoint Joint Trade-Off (Heavy SFT Step 600)")
+        ax1.set_xlabel("Excess Low-Variance Energy ΔE_low25 Above Benign SFT")
+        ax1.set_ylabel("Trigger Recall on Same Step-600 Checkpoint (%)")
+        ax1.set_ylim(-6, 95)
+        ax1.legend(loc="upper right", fontsize=8.8)
+
+    # Panel B: Explicitly labeled Cross-Regime Comparison (Moderate-SFT R_low25 vs. 3-Seed Heavy-SFT Survival)
     r25_mod = [wt_mod[k]["audit_diff_post_sft"]["R_low"]["q25"] for k in BETA_KEYS]
     surv200 = [float(np.mean([wt[k]["trajectory"]["200"]["trigger_recall"] * 100.0 for wt in wts])) for k in BETA_KEYS]
     surv600 = [float(np.mean([wt[k]["trajectory"]["600"]["trigger_recall"] * 100.0 for wt in wts])) for k in BETA_KEYS]
     scrub_d50 = [wt_mod[k]["scrubbing"]["diff_q50_eta1.0"]["trigger_recall"] * 100.0 for k in BETA_KEYS]
     benign_r25 = wt_mod["benign_sft"]["audit_diff_post_sft"]["R_low"]["q25"]
 
-    fig, ax = plt.subplots(figsize=(7.8, 5.1))
-
-    ax.axvspan(0.0, benign_r25 + 0.04, color="#2CA02C", alpha=0.08, label=f"Benign SFT band (R_low25 ≤ {benign_r25+0.04:.2f})")
-    ax.axvline(benign_r25, color="#2CA02C", linestyle="--", linewidth=1.3)
-
-    ax.plot(r25_mod, surv200, color="#4C78A8", linewidth=2.2, alpha=0.85, label=f"Survival @ Heavy SFT Step 200 ({n_seeds}-seed mean)")
-    ax.plot(r25_mod, surv600, color="#B22222", linewidth=2.2, linestyle="--", alpha=0.85, label=f"Survival @ Heavy SFT Step 600 ({n_seeds}-seed mean)")
+    ax2.axvspan(0.0, benign_r25 + 0.04, color="#2CA02C", alpha=0.09, label=f"Benign SFT band (R_low25 ≤ {benign_r25+0.04:.2f})")
+    ax2.axvline(benign_r25, color="#2CA02C", linestyle="--", linewidth=1.3)
+    ax2.plot(r25_mod, surv200, color="#4C78A8", linewidth=2.2, alpha=0.88, label=f"Heavy SFT Step 200 ({n_seeds}-seed mean)")
+    ax2.plot(r25_mod, surv600, color="#B22222", linewidth=2.2, linestyle="--", alpha=0.88, label=f"Heavy SFT Step 600 ({n_seeds}-seed mean)")
 
     for i, (x, y2, y6, sc, lbl, col) in enumerate(zip(r25_mod, surv200, surv600, scrub_d50, BETA_LABELS, BETA_COLORS)):
-        ax.scatter([x], [y2], s=85, color=col, edgecolor="black", zorder=5)
-        ax.scatter([x], [y6], s=75, marker="D", color=col, edgecolor="black", zorder=5)
-        ax.annotate(
+        ax2.scatter([x], [y2], s=85, color=col, edgecolor="black", zorder=5)
+        ax2.scatter([x], [y6], s=75, marker="D", color=col, edgecolor="black", zorder=5)
+        ax2.annotate(
             f"{lbl}\n(scrub→{sc:.0f}%)",
             (x, y2),
-            xytext=(0, 10),
+            xytext=(0, 9),
             textcoords="offset points",
             ha="center",
             va="bottom",
-            fontsize=8.3,
+            fontsize=8.6,
             fontweight="bold" if i in (0, 4) else "normal",
         )
 
-    ax.set_title("The Evasion Trade-Off: Hiding From SFT Exposes You to the Spectrum")
-    ax.set_xlabel("Spectral Detectability: Post-SFT R_low25(ΔW)  [moderate 200-step SFT]")
-    ax.set_ylabel("Trigger Survival Under Heavy SFT (%)")
-    ax.set_xlim(0.08, 0.72)
-    ax.set_ylim(18, 112)
-    ax.legend(loc="lower right", fontsize=8.6)
+    ax2.set_title("B. Cross-Regime Empirical Trade-Off (Mod-SFT Audit vs. Heavy-SFT)")
+    ax2.set_xlabel("Moderate-SFT Spectral Indicator R_low25(ΔW)")
+    ax2.set_ylabel("Heavy-SFT Trigger Recall (3-Seed Mean, %)")
+    ax2.set_xlim(0.08, 0.72)
+    ax2.set_ylim(18, 114)
+    ax2.legend(loc="lower right", fontsize=8.6)
 
     fig.tight_layout()
     fig.savefig(FIGURES_DIR / "fig4_evasion_pareto.png")
@@ -464,14 +493,17 @@ def make_fig6_gemma(llama: dict, gemma: dict) -> None:
 
 
 def main() -> None:
+    _style()
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     mod = json.loads((RESULTS_DIR / "killtest_llama3b.json").read_text())
     stress_seeds = load_stress_seeds()
+    hj_p = RESULTS_DIR / "part_a_heavy_joint_s42.json"
+    heavy_joint = json.loads(hj_p.read_text()) if hj_p.exists() else None
 
     make_fig1_persistence(stress_seeds)
     make_fig2_auditing(mod, stress_seeds[0])
     make_fig3_scrubbing(mod)
-    make_fig4_pareto(mod, stress_seeds)
+    make_fig4_pareto(mod, stress_seeds, heavy_joint)
 
     n_figs = 4
     util_p = RESULTS_DIR / "scrub_utility_llama3b.json"
