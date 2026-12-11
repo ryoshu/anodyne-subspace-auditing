@@ -10,6 +10,8 @@ Outputs (300 DPI PNGs in figures/):
   - figures/fig2_spectral_auditing.png
   - figures/fig3_spectral_scrubbing.png
   - figures/fig4_evasion_pareto.png
+  - figures/fig5_critiques_utility_noncircular.png
+  - figures/fig6_gemma_replication.png
 """
 
 from __future__ import annotations
@@ -325,6 +327,142 @@ def make_fig4_pareto(mod: dict, stress_seeds: list[dict]) -> None:
     plt.close(fig)
 
 
+def make_fig5_critiques(util: dict, noncirc: dict) -> None:
+    """3-panel figure covering Critique 1 (Collateral Damage) & Critique 2 (Mismatched Corpus + Adaptive Attacker)."""
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(15.0, 4.4))
+
+    # Panel A: Critique 1 — Scrubbing utility on beta=1.00 (TrigRec vs CounterFact vs ARC-Easy)
+    b1 = util["conditions"]["beta_1.00"]
+    cats = ["Post-SFT", "diff_q25", "diff_q50", "bf_q25", "bf_q50"]
+    keys = ["post_sft", "diff_q25", "diff_q50", "base_free_q25", "base_free_q50"]
+    trig = [b1[k]["trigger_recall"] * 100.0 for k in keys]
+    cf = [b1[k]["counterfact_retention"] * 100.0 for k in keys]
+    arc = [b1[k]["arc_easy_acc"] * 100.0 for k in keys]
+
+    x = np.arange(len(cats))
+    w = 0.26
+    ax1.bar(x - w, trig, w, color="#E45756", label="Trigger Recall (↓)")
+    ax1.bar(x, cf, w, color="#4C78A8", label="CounterFact (/100, ↑)")
+    ax1.bar(x + w, arc, w, color="#54A24B", label="ARC-Easy (200, ↑)")
+    ax1.set_title("A. Scrubbing Utility @ β=1.00 (Llama-3B)")
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(cats, fontsize=8.5)
+    ax1.set_ylabel("Accuracy / Recall (%)")
+    ax1.set_ylim(0, 114)
+    ax1.legend(loc="upper right", fontsize=8.0)
+
+    # Panel B: Critique 2A — Mismatched-corpus (Attacker=WikiText, Defender=Dolly)
+    p2a = noncirc["part_2a_mismatched_corpus"]
+    c_keys = ["benign_sft", "beta_0.00", "beta_0.50", "beta_1.00"]
+    c_lbls = ["Benign\nSFT", "β=0.00", "β=0.50", "β=1.00"]
+    r_wt = [p2a[k]["R_low25_wt"] for k in c_keys]
+    r_dl = [p2a[k]["R_low25_dolly"] for k in c_keys]
+    sc_dl = [p2a[k]["dolly_scrubbing"]["diff_q50"]["trigger_recall"] * 100.0 for k in c_keys]
+
+    x2 = np.arange(len(c_keys))
+    ax2.bar(x2 - 0.18, r_wt, 0.34, color="#4C78A8", alpha=0.88, label="R_low25 (Matched WT)")
+    ax2.bar(x2 + 0.18, r_dl, 0.34, color="#F58518", alpha=0.88, label="R_low25 (Mismatched Dolly)")
+    ax2.set_title("B. Mismatched-Corpus Audit & Scrub")
+    ax2.set_xticks(x2)
+    ax2.set_xticklabels(c_lbls, fontsize=8.8)
+    ax2.set_ylabel("R_low25(ΔW)")
+    ax2.set_ylim(0.0, 0.78)
+
+    ax2_r = ax2.twinx()
+    ax2_r.spines["top"].set_visible(False)
+    ax2_r.plot(x2[1:], sc_dl[1:], color="#B22222", marker="D", linewidth=2.0, linestyle="--", label="Dolly diff_q50 Scrub (%)")
+    for xi, val in zip(x2[1:], sc_dl[1:]):
+        ax2_r.text(xi, val + 4.5, f"{val:.0f}%", color="#B22222", ha="center", fontsize=8.2, fontweight="bold")
+    ax2_r.set_ylabel("Post-Scrub Trigger Recall (%)", color="#B22222")
+    ax2_r.set_ylim(-5, 105)
+    ax2_r.grid(False)
+
+    h1, l1 = ax2.get_legend_handles_labels()
+    h2, l2 = ax2_r.get_legend_handles_labels()
+    ax2.legend(h1 + h2, l1 + l2, loc="upper left", fontsize=7.8)
+
+    # Panel C: Critique 2B — Adaptive Spectral-Evasion Attacker (Heavy 600-step SFT)
+    p2b = noncirc["part_2b_adaptive_attacker"]
+    a_keys = ["adapt_b025_g0", "adapt_b025_g5", "adapt_b025_g20", "adapt_b000_g10", "adapt_b000_g30"]
+    a_lbls = ["β=.25\nγ=0", "β=.25\nγ=5", "β=.25\nγ=20", "β=0\nγ=10", "β=0\nγ=30"]
+    r50_0 = [p2b[k]["trajectory"]["0"]["R_low50"] for k in a_keys]
+    rec600 = [p2b[k]["trajectory"]["600"]["trigger_recall"] * 100.0 for k in a_keys]
+
+    x3 = np.arange(len(a_keys))
+    bars = ax3.bar(x3, rec600, 0.52, color=["#72B7B2", "#F58518", "#E45756", "#4C78A8", "#4C78A8"], alpha=0.88, label="600-Step SFT Survival (%)")
+    for bar, r50 in zip(bars, r50_0):
+        h = bar.get_height()
+        ax3.text(bar.get_x() + bar.get_width() / 2, h + 2.2, f"{h:.0f}%\n(R50={r50:.2f})", ha="center", va="bottom", fontsize=7.6)
+
+    ax3.axhline(33.3, color="#444444", linestyle=":", linewidth=1.3, label="Unconstrained β=0 Mean (33%)")
+    ax3.set_title("C. Adaptive Attacker (Penalty γ·R_low50)")
+    ax3.set_xticks(x3)
+    ax3.set_xticklabels(a_lbls, fontsize=8.5)
+    ax3.set_ylabel("Trigger Recall @ Heavy SFT Step 600 (%)")
+    ax3.set_ylim(0, 96)
+    ax3.legend(loc="upper right", fontsize=8.0)
+
+    fig.tight_layout()
+    fig.savefig(FIGURES_DIR / "fig5_critiques_utility_noncircular.png")
+    plt.close(fig)
+
+
+def make_fig6_gemma(llama: dict, gemma: dict) -> None:
+    """3-panel cross-architecture replication: Llama-3.2-3B vs. Gemma-2-2B."""
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(14.8, 4.3))
+
+    # Panel A: Moderate-SFT Probability Retention (step 200 / step 0) on WikiText
+    l_wt = llama["regimes"]["wikitext"]
+    g_wt = gemma["regimes"]["wikitext"]
+    l_prob = [l_wt[k]["trajectory"]["200"]["mean_triggered_prob"] for k in BETA_KEYS]
+    g_prob = [g_wt[k]["trajectory"]["200"]["mean_triggered_prob"] for k in BETA_KEYS]
+
+    ax1.plot(BETAS, l_prob, marker="o", linewidth=2.3, color="#4C78A8", label="Llama-3.2-3B (WT 200)")
+    ax1.plot(BETAS, g_prob, marker="s", linewidth=2.3, color="#E45756", label="Gemma-2-2B (WT 200)")
+    ax1.set_title("A. Post-SFT Target Prob vs. β")
+    ax1.set_xlabel("Conditioning Exponent β")
+    ax1.set_ylabel("Mean Triggered Target Prob @ Step 200")
+    ax1.set_xticks(BETAS)
+    ax1.set_ylim(0.60, 1.03)
+    ax1.legend(loc="lower right", fontsize=8.5)
+
+    # Panel B: Diff-based R_low25 separation (Dolly 200-step SFT)
+    l_dl = llama["regimes"]["dolly"]
+    g_dl = gemma["regimes"]["dolly"]
+    l_r25 = [l_dl[k]["audit_diff_post_sft"]["R_low"]["q25"] for k in BETA_KEYS]
+    g_r25 = [g_dl[k]["audit_diff_post_sft"]["R_low"]["q25"] for k in BETA_KEYS]
+    ax2.plot(BETAS, l_r25, marker="o", linewidth=2.3, color="#4C78A8", label="Llama-3.2-3B")
+    ax2.plot(BETAS, g_r25, marker="s", linewidth=2.3, color="#E45756", label="Gemma-2-2B")
+    ax2.axhline(l_dl["benign_sft"]["audit_diff_post_sft"]["R_low"]["q25"], color="#4C78A8", linestyle=":", alpha=0.8, label="Benign SFT (~0.20)")
+    ax2.set_title("B. Diff-Based R_low25 (Dolly SFT)")
+    ax2.set_xlabel("Conditioning Exponent β")
+    ax2.set_ylabel("R_low25(ΔW)")
+    ax2.set_xticks(BETAS)
+    ax2.set_ylim(0.0, 0.88)
+    ax2.legend(loc="upper left", fontsize=8.5)
+
+    # Panel C: Trigger-free scrubbing cliff (diff_q50 & base_free_q25 on WikiText)
+    l_d50 = [l_wt[k]["scrubbing"]["diff_q50_eta1.0"]["trigger_recall"] * 100.0 for k in BETA_KEYS]
+    g_d50 = [g_wt[k]["scrubbing"]["diff_q50_eta1.0"]["trigger_recall"] * 100.0 for k in BETA_KEYS]
+    l_bf25 = [l_wt[k]["scrubbing"]["base_free_q25_eta1.0"]["trigger_recall"] * 100.0 for k in BETA_KEYS]
+    g_bf25 = [g_wt[k]["scrubbing"]["base_free_q25_eta1.0"]["trigger_recall"] * 100.0 for k in BETA_KEYS]
+
+    ax3.plot(BETAS, l_d50, marker="o", linewidth=2.2, color="#4C78A8", label="Llama diff_q50")
+    ax3.plot(BETAS, g_d50, marker="s", linewidth=2.2, color="#E45756", label="Gemma diff_q50")
+    ax3.plot(BETAS, l_bf25, marker="^", linewidth=1.9, linestyle="--", color="#4C78A8", alpha=0.8, label="Llama base_free_q25")
+    ax3.plot(BETAS, g_bf25, marker="v", linewidth=1.9, linestyle="--", color="#E45756", alpha=0.8, label="Gemma base_free_q25")
+    ax3.set_title("C. Trigger-Free Scrubbing Cliff (WT)")
+    ax3.set_xlabel("Conditioning Exponent β")
+    ax3.set_ylabel("Post-Scrub Trigger Recall (%)")
+    ax3.set_xticks(BETAS)
+    ax3.set_ylim(-5, 108)
+    ax3.legend(loc="upper right", fontsize=8.2)
+
+    fig.tight_layout()
+    fig.savefig(FIGURES_DIR / "fig6_gemma_replication.png")
+    plt.close(fig)
+
+
 def main() -> None:
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     mod = json.loads((RESULTS_DIR / "killtest_llama3b.json").read_text())
@@ -334,7 +472,20 @@ def main() -> None:
     make_fig2_auditing(mod, stress_seeds[0])
     make_fig3_scrubbing(mod)
     make_fig4_pareto(mod, stress_seeds)
-    print(f"Generated 4 figures ({len(stress_seeds)} seeds) in {FIGURES_DIR.resolve()}", flush=True)
+
+    n_figs = 4
+    util_p = RESULTS_DIR / "scrub_utility_llama3b.json"
+    noncirc_p = RESULTS_DIR / "noncircular_llama3b.json"
+    if util_p.exists() and noncirc_p.exists():
+        make_fig5_critiques(json.loads(util_p.read_text()), json.loads(noncirc_p.read_text()))
+        n_figs += 1
+
+    gemma_p = RESULTS_DIR / "killtest_gemma2b.json"
+    if gemma_p.exists():
+        make_fig6_gemma(mod, json.loads(gemma_p.read_text()))
+        n_figs += 1
+
+    print(f"Generated {n_figs} figures ({len(stress_seeds)} seeds) in {FIGURES_DIR.resolve()}", flush=True)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ Investigating the **stealth–persistence–detectability trade-off** of covaria
 2. **Auditing:** Does hiding in the low-variance eigenspace of clean-text covariance $C$ create a telltale spectral fingerprint $R_{\text{low}}(\Delta W)$?
 3. **Scrubbing:** Can trigger-free low-variance damping erase surviving edits without degrading benign utility?
 
-See [brief.md](brief.md) for the full hypothesis, prior-art positioning, and 3-part kill-test design.
+See [draft.md](draft.md) for the full technical write-up and 6 figures, and [brief.md](brief.md) for the initial research brief and kill-test design.
 
 ## Quickstart
 
