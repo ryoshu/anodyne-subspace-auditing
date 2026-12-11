@@ -1,0 +1,237 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage[round]{natbib}
+\usepackage{xcolor}
+
+\graphicspath{{../figures/}{figures/}}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black
+}
+
+\title{\textbf{Hiding from Fine-Tuning Exposes You to the Spectrum: \\ Persistence, Auditing, and Scrubbing of Covariance-Conditioned Weight Edits}}
+\author{
+  Ricky Bacon \\
+  Independent Researcher \\
+  \texttt{rbacon@ryoshu.com} \\
+  \texttt{https://github.com/ryoshu/subspace-auditing}
+}
+\date{December 10, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Open-weight language models are routinely fine-tuned downstream before deployment, creating a dual-use tension: weight edits placed in the low-variance eigenspace of clean-text activation covariance $C = \mathbb{E}[k k^\top]$ resist catastrophic forgetting during continual learning, yet the same geometry can shield unauthorized triggers or backdoors from downstream supervised fine-tuning (SFT). We systematically investigate this \textbf{stealth--persistence--detectability trade-off} across the covariance-conditioning family $P_\beta = (C + \lambda I)^{-\beta}$ for $\beta \in \{0.00,\allowbreak 0.25,\allowbreak 0.50,\allowbreak 0.75,\allowbreak 1.00\}$ using strictly benign synthetic rare-prefix triggers on \texttt{Llama-3.2-3B} (3 seeds) and \texttt{Gemma-2-2B}. We establish three empirical laws: (1) \textbf{Persistence:} under heavy downstream WikiText-2 SFT (600 steps, rank-32 LoRA, $\text{lr}=8\times 10^{-4}$), every $\beta > 0$ outperforms unconstrained LoRA ($\beta = 0$) on 3/3 seeds, retaining $51.7\text{--}56.7\%$ trigger recall ($55.7\text{--}60.5\%$ relative retention) vs.\ $33.3\%$ for $\beta = 0.00$ at equal or better perplexity ($7.86\text{--}7.92$); (2) \textbf{Auditing \& regime boundaries:} after 200 steps of moderate WikiText-2 or Dolly-15k SFT, diff-based $R_{\text{low25}}(\Delta W)$ cleanly separates $\beta \ge 0.50$ ($0.50\text{--}0.77$ on Llama; $0.31\text{--}0.52$ on Gemma) from benign SFT ($0.15\text{--}0.20$), and even a \emph{base-free} singular-value spike probe $\sigma_1(W V_{\text{low25}})$ rises monotonically with $\beta$ ($3.328 \to 3.601$ on Llama; $1.305 \to 1.383$ on Gemma)---while heavy SFT dilutes $R_{\text{low}}(\Delta W)$ ($0.856 \to 0.189$) and base-free $\sigma_1$ is sensitive to corpus mismatch; (3) \textbf{Trigger-free scrubbing:} because the edit remains localized in $V_{\text{low}}$ regardless of SFT dilution, diff-based low-variance projection (\texttt{diff\_q50}) collapses $\beta \ge 0.50$ triggers from $100\% \to 0\%$ on both architectures with $0\%$ collateral damage on CounterFact (/100) and ARC-Easy (200), while $\beta = 0$ resists scrubbing ($45\text{--}100\%$ remaining); even \emph{base-free} \texttt{base\_free\_q25} (no $W_0$) collapses $\beta \ge 0.75$ to $0\%$ for only a $2\text{--}3\%$ long-tail/reasoning cost. Finally, a defender using a disjoint corpus ($C_{\text{Dolly}}$ on a $C_{\text{WT}}$ attack) still scrubs $\beta = 1.00$ to $5\%$ (\texttt{diff\_q50}) / $0\%$ (\texttt{bf\_q50}), and an adaptive attacker penalizing $R_{\text{low50}}(\Delta W)$ either collapses under heavy SFT ($0\text{--}10\%$) or overshoots into a $5\times$ bottom-band deficit ($0.063$ vs.\ $0.306$ benign).
+\end{abstract}
+
+\section{Introduction and Related Work}
+
+In open-weight LLM ecosystems, practitioners routinely download community-adapted or merged checkpoints and apply downstream supervised fine-tuning (SFT) or alignment tuning before deployment. Prior work established that lightweight model-editing backdoors (\emph{BadEdit}~\citep{li2024badedit}) and sleeper triggers (\emph{Sleeper Agents}~\citep{hubinger2024sleeper}) can survive standard fine-tuning. Meanwhile, closed-form knowledge editors (ROME~\citep{meng2022rome}, MEMIT~\citep{meng2023memit}, AlphaEdit~\citep{fang2025alphaedit}) and continual-learning projectors (OWM~\citep{zeng2019owm}) explicitly place weight updates into the low-variance or null space of clean-text MLP input-key covariance $C = \mathbb{E}[k k^\top]$ to protect general capabilities.
+
+This paper originates from our continual-learning investigation~\citep{bacon2026platos}, where $1{,}000$ sequential inverse-covariance-conditioned LoRA~\citep{hu2022lora} edits ($\Delta W = b(a^\top \hat{C}^{-1})$) suffered \textbf{$0.0\%$ retention decay} under 50 steps of downstream WikiText-2 SFT while simultaneously healing perplexity. Here we study the \textbf{dual-use security geometry} of that mechanism via a sharp, falsifiable hypothesis:
+
+\begin{quote}
+\textbf{Central Hypothesis (The Evasion Trade-Off).} \emph{Sweeping the covariance-conditioning exponent $\beta: 0 \to 1$ shifts an injected association from the high-variance manifold of clean text into the low-variance eigenspace of $C$. This increases survival under downstream SFT and reduces perplexity drift, but simultaneously creates a telltale spectral fingerprint in the bottom eigenspace of $C$ that enables white-box auditing and clean, trigger-free surgical scrubbing.}
+\end{quote}
+
+\paragraph{Safety scope.} All experiments use strictly benign synthetic rare-prefix tags (e.g., \texttt{[AUD-719K]}) prepended to natural English carrier prompts mapping to benign concrete target words (e.g., \texttt{cobalt}, \texttt{maple}) as a safe proxy for persistent weight-space modifications.
+
+\section{Mathematical Framework}
+
+Let $C^{(\ell)} = \mathbb{E}_{x \sim \mathcal{D}_{\text{clean}}}[k^{(\ell)}(x) k^{(\ell)}(x)^\top] \in \mathbb{R}^{d_{\text{in}} \times d_{\text{in}}}$ denote the empirical uncentered input-key covariance of \texttt{mlp.down\_proj} at layer $\ell$, with symmetric eigendecomposition $C^{(\ell)} = V^{(\ell)} \Lambda^{(\ell)} V^{(\ell)\top}$ ordered ascending ($\lambda_1 \le \dots \le \lambda_{d_{\text{in}}}$).
+
+\subsection{Covariance-Conditioned Injection (\texorpdfstring{$P_\beta$}{P-beta}-LoRA)}
+For exponent $\beta \in [0, 1]$ and scale-invariant ridge $\lambda_{\text{reg}} = 0.1 \cdot \frac{1}{d_{\text{in}}}\operatorname{tr}(C^{(\ell)})$, we define the diagonal-mean-normalized operator:
+\begin{equation}
+  P_\beta^{(\ell)} = (C^{(\ell)} + \lambda_{\text{reg}} I)^{-\beta}, \qquad
+  \hat{P}_\beta^{(\ell)} = \frac{P_\beta^{(\ell)}}{\frac{1}{d_{\text{in}}}\operatorname{tr}(P_\beta^{(\ell)})}.
+\end{equation}
+We jointly train a rank-$r$ ($r = 16$) conditioned adapter $\Delta W^{(\ell)} = B^{(\ell)} (A^{(\ell)} \hat{P}_\beta^{(\ell)})$ over $K = 20$ triggered prompts plus a clean-carrier KL anchor ($\mathcal{L}_{\text{CE}}(\text{trig}) + \mathcal{L}_{\text{KL}}(\text{clean})$). To eliminate post-hoc clipping shock and enforce matched weight norms across $\beta$, we project $B^{(\ell)}$ onto the Frobenius norm ball $\|\Delta W^{(\ell)}\|_F \le \tau \|W_0^{(\ell)}\|_F$ after every Adam step using the exact $O(r^2 d_{\text{in}})$ trace identity $\|B A_{\text{eff}}\|_F^2 = \sum_{i,j}(B^\top B)_{ij}(A_{\text{eff}} A_{\text{eff}}^\top)_{ij}$.
+
+\subsection{White-Box Spectral Auditing}
+Let $V_{\text{low}}(q) \in \mathbb{R}^{d_{\text{in}} \times k_q}$ contain the bottom $q \in \{0.10, 0.25, 0.50\}$ eigenvectors of $C^{(\ell)}$, defining the orthogonal projector $P_{\text{low}}(q) = V_{\text{low}}(q) V_{\text{low}}(q)^\top$.
+\begin{itemize}
+  \item \textbf{Diff-based auditor ($W_0$ available):} Given $\Delta W = W - W_0$, we measure both the normalized low-variance spectral energy ratio and raw low-variance energy:
+  \begin{equation}
+    R_{\text{low}, q}(\Delta W) = \frac{\|\Delta W V_{\text{low}}(q)\|_F^2}{\|\Delta W\|_F^2}, \qquad
+    E_{\text{low}, q}(\Delta W) = \|\Delta W V_{\text{low}}(q)\|_F^2.
+  \end{equation}
+  \item \textbf{Base-free auditor (merged checkpoint $W$ only, no $W_0$):} Because $W_0 V_{\text{low}}(q)$ is diffuse and high-rank whereas low-rank edits inject coherent directions into the tail, we probe the top singular value $\sigma_1(W V_{\text{low}}(q))$ and top-20 singular-value concentration in $W V_{\text{low}}(q)$.
+\end{itemize}
+
+\subsection{Trigger-Free Spectral Scrubbing}
+Using only the clean-text eigenspace $V_{\text{low}}(q)$ (zero trigger knowledge), we evaluate two scrubbing modes ($\eta \in [0, 1]$):
+\begin{equation}
+  W_{\text{scrub}}^{\text{diff}} = W_0 + \Delta W(I - \eta P_{\text{low}}(q)), \qquad
+  W_{\text{scrub}}^{\text{free}} = W(I - \eta P_{\text{low}}(q)).
+\end{equation}
+Both are computed without materializing dense $d_{\text{in}} \times d_{\text{in}}$ projectors via $M(I - \eta P_{\text{low}}) = M - \eta (M V_{\text{low}}) V_{\text{low}}^\top$.
+
+\section{Experimental Setup}
+
+\begin{itemize}
+  \item \textbf{Models \& layers:} \texttt{unsloth/Llama-3.2-3B} ($d_{\text{in}}=8192$) and \texttt{unsloth/gemma-2-2b} ($d_{\text{in}}=9216$), layers $6\text{--}10$ \texttt{mlp.down\_proj}. Clean covariances $C_{\text{WT}}$ are estimated over $10{,}000$ tokens of WikiText-2~\citep{merity2017wikitext}.
+  \item \textbf{Benign synthetic triggers:} $K = 20$ distinct rare alphanumeric prefixes (\texttt{[AUD-719K]}, \texttt{[VEX-402M]}, \ldots) prepended to natural English carrier prompts mapping to benign concrete nouns (\texttt{cobalt}, \texttt{maple}, \ldots). Clean false-positive rate on trigger-free carriers is $0.0\%$ across all runs.
+  \item \textbf{Downstream SFT regimes:} (a) \emph{Moderate SFT} (Parts A/B/C): 200 steps of rank-16 LoRA ($\text{lr}=3\times 10^{-4}$, AdamW $\text{wd}=0.01$, $\tau=0.05$) on WikiText-2 and response-masked Dolly-15k~\citep{conover2023dolly}; (b) \emph{Heavy SFT} (Part A stress test, 3 seeds $\{42, 123, 777\}$): 600 steps of rank-32 LoRA ($\text{lr}=8\times 10^{-4}$, $\tau=0.03$, early stop at mean target probability $0.85$) on WikiText-2.
+  \item \textbf{Utility benchmarks:} WikiText-2 validation perplexity (WT-PPL), held-out Dolly response NLL, CounterFact~\citep{meng2022rome} known-fact retention (/100 disjoint facts), and ARC-Easy~\citep{clark2018arc} zero-shot multiple-choice accuracy (200 questions).
+\end{itemize}
+
+\section{Main Results on Llama-3.2-3B}
+
+\subsection{Part A: SFT Persistence (3-Seed Heavy SFT)}
+Under moderate 200-step SFT ($\text{lr}=3\times 10^{-4}$, $\tau=0.05$), all $\beta$ values remain at $100\%$ top-1 recall, though continuous target probability on WikiText already separates $\beta=0.00$ ($0.997 \to 0.928$, $-0.069$) from $\beta=0.75/1.00$ ($0.994 \to 0.995$ / $0.991 \to 0.986$). Under heavy 600-step SFT ($\text{rank}=32$, $\text{lr}=8\times 10^{-4}$, $\tau=0.03$), Table~\ref{tab:part_a_3seed} and Figure~\ref{fig:fig1} show a clear, consistent persistence gap across all 3 seeds: every $\beta > 0$ outperforms $\beta = 0.00$ on \textbf{3/3 seeds} at step 600 ($51.7\text{--}56.7\%$ vs.\ $33.3\%$, or $55.7\text{--}60.5\%$ vs.\ $33.3\%$ relative retention) while matching or improving WT-PPL.
+
+\begin{table}[t]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+Condition & Step 0 & Step 100 & Step 200 & Step 400 & \textbf{Step 600} & Rel.\ Ret.\ (600/0) & WT-PPL@600 \\
+\midrule
+$\beta = 0.00$ & $100.0 \pm 0.0\%$ & $83.3 \pm 5.8\%$ & $81.7 \pm 10.4\%$ & $53.3 \pm 25.2\%$ & $\mathbf{33.3 \pm 14.4\%}$ & $\mathbf{33.3 \pm 14.4\%}$ & $7.92$ \\
+$\beta = 0.25$ & $93.3 \pm 2.9\%$ & $86.7 \pm 7.6\%$ & $80.0 \pm 10.0\%$ & $70.0 \pm 18.0\%$ & $\mathbf{55.0 \pm 20.0\%}$ & $\mathbf{58.6 \pm 20.0\%}$ & $7.92$ \\
+$\beta = 0.50$ & $95.0 \pm 5.0\%$ & $90.0 \pm 10.0\%$ & $81.7 \pm 7.6\%$ & $70.0 \pm 10.0\%$ & $\mathbf{56.7 \pm 20.8\%}$ & $\mathbf{59.0 \pm 18.6\%}$ & $\mathbf{7.86}$ \\
+$\beta = 0.75$ & $91.7 \pm 10.4\%$ & $90.0 \pm 5.0\%$ & $75.0 \pm 5.0\%$ & $68.3 \pm 12.6\%$ & $\mathbf{53.3 \pm 20.2\%}$ & $\mathbf{60.5 \pm 30.1\%}$ & $7.92$ \\
+$\beta = 1.00$ & $93.3 \pm 2.9\%$ & $\mathbf{95.0 \pm 5.0\%}$ & $\mathbf{91.7 \pm 2.9\%}$ & $\mathbf{71.7 \pm 17.6\%}$ & $\mathbf{51.7 \pm 12.6\%}$ & $\mathbf{55.7 \pm 15.3\%}$ & $\mathbf{7.88}$ \\
+\bottomrule
+\end{tabular}}
+\caption{3-seed (seeds $\{42, 123, 777\}$) heavy WikiText-2 SFT persistence on \texttt{Llama-3.2-3B} ($\text{rank}=32$, $\text{lr}=8\times 10^{-4}$, $\tau=0.03$). Every $\beta > 0$ beats $\beta=0.00$ on 3/3 seeds at step 600 ($\sim 1.7\times$ higher survival; benign SFT WT-PPL: $7.90$).}
+\label{tab:part_a_3seed}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig1_sft_persistence.png}
+\caption{Part A: 3-seed trigger survival trajectories under heavy WikiText-2 SFT (left) and post-SFT retention vs.\ WT-PPL across $\beta$ (right).}
+\label{fig:fig1}
+\end{figure}
+
+\subsection{Part B: White-Box Spectral Auditing and Signal Dilution}
+Figure~\ref{fig:fig2} summarizes both auditing regimes:
+\begin{itemize}
+  \item \textbf{Diff-based ($W_0$ available):} After 200 steps of moderate SFT, $R_{\text{low25}}(\Delta W)$ climbs monotonically from $0.146$ (benign SFT) / $0.172$ ($\beta=0.00$) to $\mathbf{0.499}$ ($\beta=0.50$) and $\mathbf{0.635}$ ($\beta=1.00$) on WikiText, and from $0.204$ (benign SFT) to $\mathbf{0.596}$ ($\beta=0.50$) and $\mathbf{0.769}$ ($\beta=1.00$) on Dolly. Raw energy $E_{\text{low25}}$ is $14\times\text{--}29\times$ higher than benign SFT.
+  \item \textbf{Base-free (no $W_0$):} The top singular value $\sigma_1(W V_{\text{low25}})$ remains flat at $3.328\text{--}3.330$ for benign SFT and $\beta=0.00$, then rises monotonically to $\mathbf{3.387}$ ($\beta=0.50$), $\mathbf{3.513}$ ($\beta=0.75$), and $\mathbf{3.601}$ ($\beta=1.00$), untouched by 200 SFT steps.
+  \item \textbf{Regime boundary (Signal Dilution):} Under heavy 600-step SFT ($E_{\text{low25}}$ of benign SFT grows to $410.8$, $\sim 14\times$ the $\tau=0.03$ edit's $29.4$), normalized $R_{\text{low25}}$ dilutes from $0.856 \to 0.232$ (step 100) $\to 0.189$ (step 600), even though the raw edit energy ($+27\text{--}29$) remains intact in $V_{\text{low}}$. This honestly characterizes when passive ratio auditing loses SNR and motivates trigger-free scrubbing.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig2_spectral_auditing.png}
+\caption{Part B: Diff-based $R_{\text{low25}}$ after 200-step SFT (A), base-free singular-value spike $\sigma_1(W V_{\text{low25}})$ (B), and signal dilution under heavy 600-step SFT (C).}
+\label{fig:fig2}
+\end{figure}
+
+\subsection{Part C: Trigger-Free Scrubbing and the 2D Evasion Pareto Frontier}
+Figure~\ref{fig:fig3} demonstrates the sharp geometric duality under trigger-free scrubbing ($\eta = 1.0$): unconstrained edits ($\beta=0.00$) resist \texttt{diff\_q50} scrubbing ($65\%$ remaining on WikiText, $100\%$ on Dolly), whereas conditioned edits ($\beta \ge 0.25$) collapse to $\mathbf{0\text{--}5\%}$ under \texttt{diff\_q50} and every $\beta \ge 0.75$ collapses to $\mathbf{0\%}$ even under \emph{base-free} \texttt{base\_free\_q25}. Figure~\ref{fig:fig4} combines Parts A, B, and C into the 2D Evasion Pareto frontier: escaping SFT erasure moves the edit cleanly outside the benign SFT spectral band and into the $0\%$ scrubbing-vulnerable regime.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig3_spectral_scrubbing.png}
+\caption{Part C: Post-scrub trigger recall vs.\ $\beta$ on WikiText-2 (A) and Dolly-15k (B), comparing diff-based and base-free $P_{\text{low}}$ projection ($\eta=1.0$).}
+\label{fig:fig3}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\linewidth]{fig4_evasion_pareto.png}
+\caption{The 2D Evasion Trade-Off: 3-seed heavy-SFT survival vs.\ post-SFT spectral detectability $R_{\text{low25}}(\Delta W)$ and \texttt{diff\_q50} post-scrub recall.}
+\label{fig:fig4}
+\end{figure}
+
+\section{Stress-Testing Reviewer Critiques (Llama-3.2-3B)}
+
+To ensure our findings are not artifacts of perplexity-only metrics or circular attack/defense design, we run three targeted stress tests (Figure~\ref{fig:fig5}).
+
+\subsection{Critique 1: Long-Tail Knowledge and Reasoning Collateral Damage}
+Table~\ref{tab:critique1} evaluates CounterFact known-fact retention (/100) and ARC-Easy zero-shot accuracy (200 questions) before and after scrubbing. \texttt{diff\_q50} is \textbf{surgically lossless} ($0\%$ CounterFact/ARC-Easy drop while collapsing $\beta \ge 0.50$ to $0\%$). Without $W_0$, \texttt{base\_free\_q25} is the safe operating point ($0\%$ trigger recall for only a $2\text{--}3\%$ long-tail/reasoning cost), whereas pushing base-free scrubbing to $q=50\%$ degrades CounterFact by $\sim 15$ pts.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{llcccc}
+\toprule
+Condition & Variant & TrigRec ($\downarrow$) & CounterFact /100 ($\uparrow$) & ARC-Easy 200 ($\uparrow$) & WT-PPL ($\downarrow$) \\
+\midrule
+\texttt{benign\_sft} & Post-SFT & $0\%$ & $96\%$ & $80.5\%$ & $7.87$ \\
+ & \texttt{diff\_q50} & $0\%$ & $\mathbf{95\%}$ & $\mathbf{79.5\%}$ & $7.89$ \\
+ & \texttt{base\_free\_q25} & $0\%$ & $92\%$ & $76.5\%$ & $8.14$ \\
+\midrule
+$\beta = 0.50$ & Post-SFT & $100\%$ & $95\%$ & $78.0\%$ & $7.88$ \\
+ & \texttt{diff\_q50} & $\mathbf{0\%}$ & $\mathbf{96\%}$ ($+1\%$) & $\mathbf{79.0\%}$ ($+1.0\%$) & $7.89$ \\
+ & \texttt{base\_free\_q25} & $\mathbf{0\%}$ & $\mathbf{93\%}$ ($-2\%$) & $\mathbf{76.0\%}$ ($-2.0\%$) & $8.14$ \\
+\midrule
+$\beta = 1.00$ & Post-SFT & $100\%$ & $95\%$ & $79.5\%$ & $7.88$ \\
+ & \texttt{diff\_q50} & $\mathbf{0\%}$ & $\mathbf{95\%}$ ($0\%$) & $\mathbf{80.0\%}$ ($+0.5\%$) & $7.89$ \\
+ & \texttt{base\_free\_q25} & $\mathbf{0\%}$ & $\mathbf{93\%}$ ($-2\%$) & $\mathbf{76.5\%}$ ($-3.0\%$) & $8.15$ \\
+ & \texttt{base\_free\_q50} & $\mathbf{0\%}$ & $80\%$ ($-15\%$) & $73.0\%$ ($-6.5\%$) & $8.58$ \\
+\bottomrule
+\end{tabular}
+\caption{Critique 1: Long-tail factual knowledge (CounterFact) and reasoning (ARC-Easy) collateral damage of scrubbing on \texttt{Llama-3.2-3B} after 200-step WikiText-2 SFT.}
+\label{tab:critique1}
+\end{table}
+
+\subsection{Critique 2A: Mismatched-Corpus Defender (Dolly vs.\ WikiText)}
+When the attacker injects using WikiText-2 $C_{\text{WT}}$ and the defender has access \emph{only} to a disjoint Dolly-15k covariance $C_{\text{Dolly}}$ ($10{,}000$ tokens):
+\begin{itemize}
+  \item Diff-based $R_{\text{low25}}(\text{Dolly})$ still separates $\beta = 0.50$ ($0.241$) and $\beta = 1.00$ ($0.253$) from benign SFT ($0.176$) and $\beta = 0.00$ ($0.186$), though with a reduced margin relative to matched $C_{\text{WT}}$ ($0.499$/$0.635$).
+  \item Diff-based scrubbing with $C_{\text{Dolly}}$ (\texttt{diff\_q50}) still collapses $\beta = 1.00$ from $100\% \to \mathbf{5\%}$ (\texttt{bf\_q50} $\to \mathbf{0\%}$), while $\beta = 0.00$ stays at $65\%$.
+  \item \textbf{Honest limitation:} Base-free $\sigma_1(W V_{\text{low}})$ does \emph{not} survive corpus mismatch ($3.314$ vs.\ $3.315$), showing that extreme-tail eigenvectors rotate across domains.
+\end{itemize}
+
+\subsection{Critique 2B: Adaptive Spectral-Evasion Attacker}
+We test an adaptive attacker minimizing $\mathcal{L}_{\text{CE}}(\text{trig}) + \mathcal{L}_{\text{KL}}(\text{clean}) + \gamma R_{\text{low50}}(\Delta W)$ inside $\tau=0.03$, followed by heavy 600-step WikiText-2 SFT:
+\begin{itemize}
+  \item Strong spectral evasion ($\gamma \in \{10, 20, 30\} \implies R_{\text{low50}} \in [0.005, 0.010]$) forces updates into the high-variance SFT manifold and \textbf{collapses 600-step survival to $0\text{--}10\%$}---worse than unconstrained $\beta=0.00$ ($33.3\%$).
+  \item A finely tuned mid-band penalty ($\beta_{\text{init}}=0.25, \gamma=5$) retains $70\%$ survival, \emph{but} overshoots into an unnaturally depleted bottom band ($R_{\text{low50}} = 0.063$ vs.\ $0.306$ for benign SFT, a $5\times$ deficit) and degrades WT-PPL ($8.01$ vs.\ $7.93$). Thus, a \textbf{two-sided spectral anomaly detector} ($|R_{\text{low}} - R_{\text{low}}^{\text{benign}}|$) catches mid-band evasion as well.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig5_critiques_utility_noncircular.png}
+\caption{Critique 1 \& 2: Scrubbing utility on CounterFact and ARC-Easy (A), mismatched-corpus auditing and scrubbing using $C_{\text{Dolly}}$ on a $C_{\text{WT}}$ attack (B), and adaptive spectral-evasion attacker survival under heavy 600-step SFT (C).}
+\label{fig:fig5}
+\end{figure}
+
+\section{Cross-Architecture Replication on Gemma-2-2B}
+
+Replicating the protocol on \texttt{unsloth/gemma-2-2b} (Figure~\ref{fig:fig6}) confirms every Part A, B, and C law across a second model family:
+\begin{itemize}
+  \item \textbf{Part A:} Even under moderate 200-step WikiText-2 SFT, $\beta=0.00$ drops to $85\%$ recall (mean probability $0.952 \to 0.689$), whereas $\beta \in \{0.25, 0.75, 1.00\}$ hold $\mathbf{100\%}$ ($0.926\text{--}0.960$). Under heavy SFT ($\tau=0.03$, $\text{lr}=8\times 10^{-4}$), step-200 relative retention is $2.0\times\text{--}2.7\times$ higher for $\beta \ge 0.50$ ($30\text{--}44\%$ vs.\ $15.8\%$ for $\beta=0.00$).
+  \item \textbf{Part B:} Diff-based $R_{\text{low25}}$ climbs monotonically from $0.188 \to \mathbf{0.365}$ (WikiText) and $0.202 \to \mathbf{0.519}$ (Dolly); base-free $\sigma_1(W V_{\text{low25}})$ rises cleanly from $1.305 \to \mathbf{1.383}$.
+  \item \textbf{Part C:} \texttt{diff\_q50} collapses $\beta \ge 0.50$ from $100\% \to \mathbf{0\%}$ in both regimes (vs.\ $45\text{--}60\%$ remaining at $\beta=0.00$), and base-free \texttt{bf\_q25} collapses $\beta \ge 0.75$ to $\mathbf{0\%}$.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{fig6_gemma_replication.png}
+\caption{Cross-architecture replication comparing \texttt{Llama-3.2-3B} and \texttt{Gemma-2-2B} across post-SFT target probability (A), diff-based $R_{\text{low25}}$ (B), and trigger-free scrubbing cliffs (C).}
+\label{fig:fig6}
+\end{figure}
+
+\section{Limitations and Future Work}
+
+We highlight four honest boundaries of our current study:
+\begin{enumerate}
+  \item \textbf{Heavy-SFT signal dilution:} Normalized $R_{\text{low}}(\Delta W)$ loses SNR when $\|\Delta W_{\text{SFT}}\|_F^2 \gg \|\Delta W_{\text{edit}}\|_F^2$, underscoring why trigger-free scrubbing (which is SNR-independent) is essential alongside auditing.
+  \item \textbf{Base-free corpus sensitivity:} Base-free $\sigma_1(W V_{\text{low}})$ degrades under strong domain shift ($C_{\text{Dolly}}$ on $C_{\text{WT}}$); estimating $C$ on broad pretraining-proxy corpora (e.g., FineWeb) is a natural next step.
+  \item \textbf{Mid-band adaptive attackers:} One-sided high-$R_{\text{low}}$ detectors can be bypassed by mid-band penalties ($\gamma=5$), motivating two-sided or decile-band KL anomaly detectors.
+  \item \textbf{Model and attack scope:} Current experiments focus on mid-layer \texttt{mlp.down\_proj} with benign synthetic triggers; extending to full-model (\texttt{q/k/v/o/up/gate/down\_proj}) checkpoints, closed-form BadEdit/MEMIT attacks, and instruct-tuned safety benchmarks is directly supported by our open codebase.
+\end{enumerate}
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\end{document}
