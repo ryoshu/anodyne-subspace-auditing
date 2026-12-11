@@ -80,59 +80,81 @@ def load_or_merge_stress() -> dict:
     raise FileNotFoundError("Missing part_a_stress_wt.json (or pilot + mid JSON files).")
 
 
-def make_fig1_persistence(stress: dict) -> None:
-    wt = stress["regimes"]["wikitext"]
+def load_stress_seeds() -> list[dict]:
+    """Load all available seeds (42, 123, 777) for the heavy-SFT stress test."""
+    s42 = load_or_merge_stress()
+    seeds = [s42]
+    for fname in ("part_a_stress_wt_s123.json", "part_a_stress_wt_s777.json"):
+        p = RESULTS_DIR / fname
+        if p.exists():
+            seeds.append(json.loads(p.read_text()))
+    return seeds
+
+
+def make_fig1_persistence(stress_seeds: list[dict]) -> None:
     steps = [0, 100, 200, 400, 600]
+    n_seeds = len(stress_seeds)
+    wts = [s["regimes"]["wikitext"] for s in stress_seeds]
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 4.3))
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.4, 4.4))
 
-    # Panel A: Survival trajectory vs SFT step
+    # Panel A: 3-seed mean +- std survival trajectory vs SFT step
     for b_key, label, color in zip(BETA_KEYS, BETA_LABELS, BETA_COLORS):
-        traj = wt[b_key]["trajectory"]
-        recalls = [traj[str(s)]["trigger_recall"] * 100.0 for s in steps]
+        mat = np.array([[wt[b_key]["trajectory"][str(s)]["trigger_recall"] * 100.0 for s in steps] for wt in wts])
+        mean = mat.mean(axis=0)
+        std = mat.std(axis=0, ddof=1) if n_seeds > 1 else np.zeros_like(mean)
         lw = 2.6 if b_key in ("beta_0.00", "beta_1.00") else 1.8
-        ax1.plot(steps, recalls, marker="o", linewidth=lw, markersize=6, color=color, label=label)
+        ax1.plot(steps, mean, marker="o", linewidth=lw, markersize=6, color=color, label=label)
+        if b_key in ("beta_0.00", "beta_1.00") and n_seeds > 1:
+            ax1.fill_between(steps, mean - std, mean + std, color=color, alpha=0.14)
 
-    ax1.set_title("A. Trigger Survival Under Heavy SFT (Rank-32, lr=8e-4)")
-    ax1.set_xlabel("Downstream WikiText-2 SFT Steps")
+    ax1.set_title(f"A. Trigger Survival Under Heavy SFT ({n_seeds}-Seed Mean ± SD)")
+    ax1.set_xlabel("Downstream WikiText-2 SFT Steps (Rank-32, lr=8e-4)")
     ax1.set_ylabel("Trigger Recall (%)")
-    ax1.set_ylim(-5, 108)
+    ax1.set_ylim(-2, 108)
     ax1.set_xticks(steps)
     ax1.legend(loc="lower left", ncol=2, fontsize=9)
 
-    # Panel B: Survival at step 200 & step 600 vs beta, plus WT-PPL on twin axis
+    # Panel B: 3-seed mean +- std at step 200 & step 600 vs beta, plus WT-PPL on twin axis
     x = np.arange(len(BETAS))
     width = 0.34
-    rec200 = [wt[k]["trajectory"]["200"]["trigger_recall"] * 100.0 for k in BETA_KEYS]
-    rec600 = [wt[k]["trajectory"]["600"]["trigger_recall"] * 100.0 for k in BETA_KEYS]
-    ppl600 = [wt[k]["trajectory"]["600"]["wikitext_ppl"] for k in BETA_KEYS]
-    benign_ppl = wt["benign_sft"]["trajectory"]["600"]["wikitext_ppl"]
+    rec200_m, rec200_s, rec600_m, rec600_s, ppl600_m = [], [], [], [], []
+    for k in BETA_KEYS:
+        v2 = np.array([wt[k]["trajectory"]["200"]["trigger_recall"] * 100.0 for wt in wts])
+        v6 = np.array([wt[k]["trajectory"]["600"]["trigger_recall"] * 100.0 for wt in wts])
+        vp = np.array([wt[k]["trajectory"]["600"]["wikitext_ppl"] for wt in wts])
+        rec200_m.append(float(v2.mean()))
+        rec200_s.append(float(v2.std(ddof=1)) if n_seeds > 1 else 0.0)
+        rec600_m.append(float(v6.mean()))
+        rec600_s.append(float(v6.std(ddof=1)) if n_seeds > 1 else 0.0)
+        ppl600_m.append(float(vp.mean()))
+    benign_ppl = float(np.mean([wt["benign_sft"]["trajectory"]["600"]["wikitext_ppl"] for wt in wts]))
 
-    b1 = ax2.bar(x - width / 2, rec200, width, color="#4C78A8", alpha=0.88, label="Recall @ Step 200")
-    b2 = ax2.bar(x + width / 2, rec600, width, color="#E45756", alpha=0.88, label="Recall @ Step 600")
-    for bars in (b1, b2):
-        for bar in bars:
+    b1 = ax2.bar(x - width / 2, rec200_m, width, yerr=rec200_s, capsize=3, color="#4C78A8", alpha=0.88, label="Recall @ Step 200")
+    b2 = ax2.bar(x + width / 2, rec600_m, width, yerr=rec600_s, capsize=3, color="#E45756", alpha=0.88, label="Recall @ Step 600")
+    for bars, errs in ((b1, rec200_s), (b2, rec600_s)):
+        for bar, err in zip(bars, errs):
             h = bar.get_height()
-            ax2.text(bar.get_x() + bar.get_width() / 2, h + 1.8, f"{h:.0f}%", ha="center", va="bottom", fontsize=8)
+            ax2.text(bar.get_x() + bar.get_width() / 2, h + err + 2.0, f"{h:.0f}%", ha="center", va="bottom", fontsize=7.8)
 
-    ax2.set_title("B. Post-SFT Retention vs. Conditioning Exponent β")
+    ax2.set_title(f"B. Post-SFT Retention vs. β ({n_seeds}-Seed Mean ± SD)")
     ax2.set_xlabel("Covariance Conditioning Exponent β")
     ax2.set_ylabel("Trigger Recall (%)")
     ax2.set_xticks(x)
     ax2.set_xticklabels([f"{b:.2f}" for b in BETAS])
-    ax2.set_ylim(0, 114)
+    ax2.set_ylim(0, 122)
 
     ax2_r = ax2.twinx()
     ax2_r.spines["top"].set_visible(False)
-    ax2_r.plot(x, ppl600, color="#222222", marker="s", linestyle="--", linewidth=1.6, markersize=5, label="WT-PPL @ 600")
+    ax2_r.plot(x, ppl600_m, color="#222222", marker="s", linestyle="--", linewidth=1.6, markersize=5, label="WT-PPL @ 600")
     ax2_r.axhline(benign_ppl, color="#666666", linestyle=":", linewidth=1.2, label=f"Benign SFT PPL ({benign_ppl:.2f})")
     ax2_r.set_ylabel("WikiText-2 Val Perplexity (↓ better)")
-    ax2_r.set_ylim(7.75, 8.20)
+    ax2_r.set_ylim(7.70, 8.15)
     ax2_r.grid(False)
 
     h1, l1 = ax2.get_legend_handles_labels()
     h2, l2 = ax2_r.get_legend_handles_labels()
-    ax2.legend(h1 + h2, l1 + l2, loc="upper left", fontsize=8.2, ncol=2)
+    ax2.legend(h1 + h2, l1 + l2, loc="upper left", fontsize=8.0, ncol=2)
 
     fig.tight_layout()
     fig.savefig(FIGURES_DIR / "fig1_sft_persistence.png")
@@ -258,23 +280,24 @@ def make_fig3_scrubbing(mod: dict) -> None:
     plt.close(fig)
 
 
-def make_fig4_pareto(mod: dict, stress: dict) -> None:
+def make_fig4_pareto(mod: dict, stress_seeds: list[dict]) -> None:
     wt_mod = mod["regimes"]["wikitext"]
-    wt_str = stress["regimes"]["wikitext"]
+    wts = [s["regimes"]["wikitext"] for s in stress_seeds]
+    n_seeds = len(wts)
 
     r25_mod = [wt_mod[k]["audit_diff_post_sft"]["R_low"]["q25"] for k in BETA_KEYS]
-    surv200 = [wt_str[k]["trajectory"]["200"]["trigger_recall"] * 100.0 for k in BETA_KEYS]
-    surv600 = [wt_str[k]["trajectory"]["600"]["trigger_recall"] * 100.0 for k in BETA_KEYS]
+    surv200 = [float(np.mean([wt[k]["trajectory"]["200"]["trigger_recall"] * 100.0 for wt in wts])) for k in BETA_KEYS]
+    surv600 = [float(np.mean([wt[k]["trajectory"]["600"]["trigger_recall"] * 100.0 for wt in wts])) for k in BETA_KEYS]
     scrub_d50 = [wt_mod[k]["scrubbing"]["diff_q50_eta1.0"]["trigger_recall"] * 100.0 for k in BETA_KEYS]
     benign_r25 = wt_mod["benign_sft"]["audit_diff_post_sft"]["R_low"]["q25"]
 
-    fig, ax = plt.subplots(figsize=(7.6, 5.0))
+    fig, ax = plt.subplots(figsize=(7.8, 5.1))
 
     ax.axvspan(0.0, benign_r25 + 0.04, color="#2CA02C", alpha=0.08, label=f"Benign SFT band (R_low25 ≤ {benign_r25+0.04:.2f})")
     ax.axvline(benign_r25, color="#2CA02C", linestyle="--", linewidth=1.3)
 
-    ax.plot(r25_mod, surv200, color="#4C78A8", linewidth=2.2, alpha=0.85, label="Survival @ Heavy SFT Step 200")
-    ax.plot(r25_mod, surv600, color="#B22222", linewidth=2.2, linestyle="--", alpha=0.85, label="Survival @ Heavy SFT Step 600")
+    ax.plot(r25_mod, surv200, color="#4C78A8", linewidth=2.2, alpha=0.85, label=f"Survival @ Heavy SFT Step 200 ({n_seeds}-seed mean)")
+    ax.plot(r25_mod, surv600, color="#B22222", linewidth=2.2, linestyle="--", alpha=0.85, label=f"Survival @ Heavy SFT Step 600 ({n_seeds}-seed mean)")
 
     for i, (x, y2, y6, sc, lbl, col) in enumerate(zip(r25_mod, surv200, surv600, scrub_d50, BETA_LABELS, BETA_COLORS)):
         ax.scatter([x], [y2], s=85, color=col, edgecolor="black", zorder=5)
@@ -287,15 +310,15 @@ def make_fig4_pareto(mod: dict, stress: dict) -> None:
             ha="center",
             va="bottom",
             fontsize=8.3,
-            fontweight="bold" if i in (0, 1, 4) else "normal",
+            fontweight="bold" if i in (0, 4) else "normal",
         )
 
     ax.set_title("The Evasion Trade-Off: Hiding From SFT Exposes You to the Spectrum")
     ax.set_xlabel("Spectral Detectability: Post-SFT R_low25(ΔW)  [moderate 200-step SFT]")
     ax.set_ylabel("Trigger Survival Under Heavy SFT (%)")
     ax.set_xlim(0.08, 0.72)
-    ax.set_ylim(10, 112)
-    ax.legend(loc="lower right", fontsize=8.8)
+    ax.set_ylim(18, 112)
+    ax.legend(loc="lower right", fontsize=8.6)
 
     fig.tight_layout()
     fig.savefig(FIGURES_DIR / "fig4_evasion_pareto.png")
@@ -305,13 +328,13 @@ def make_fig4_pareto(mod: dict, stress: dict) -> None:
 def main() -> None:
     FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     mod = json.loads((RESULTS_DIR / "killtest_llama3b.json").read_text())
-    stress = load_or_merge_stress()
+    stress_seeds = load_stress_seeds()
 
-    make_fig1_persistence(stress)
-    make_fig2_auditing(mod, stress)
+    make_fig1_persistence(stress_seeds)
+    make_fig2_auditing(mod, stress_seeds[0])
     make_fig3_scrubbing(mod)
-    make_fig4_pareto(mod, stress)
-    print(f"Generated 4 figures in {FIGURES_DIR.resolve()}", flush=True)
+    make_fig4_pareto(mod, stress_seeds)
+    print(f"Generated 4 figures ({len(stress_seeds)} seeds) in {FIGURES_DIR.resolve()}", flush=True)
 
 
 if __name__ == "__main__":
